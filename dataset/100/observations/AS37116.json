@@ -1,0 +1,32 @@
+{
+  "asn": 37116,
+  "is_rpki_node": false,
+  "total_observations": 1,
+  "attack_observations": 1,
+  "legitimate_observations": 0,
+  "observations": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 271822,
+      "as_path": [
+        37116,
+        3741,
+        198949,
+        14080,
+        23487,
+        264668,
+        271822
+      ],
+      "as_path_length": 7,
+      "next_hop_asn": 3741,
+      "timestamp": 1768356913,
+      "timestamp_readable": "2026-01-13 21:15:13",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "ATTACKER",
+      "label": "ROUTE_FLAPPING",
+      "is_attack": true,
+      "observed_by_asn": 37116,
+      "observer_is_rpki": false
+    }
+  ]
+}

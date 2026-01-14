@@ -1,0 +1,47 @@
+{
+  "simulation_metadata": {
+    "scenario": "PrefixHijack",
+    "base_timestamp": 1768351673,
+    "base_time_readable": "2026-01-13 19:47:53",
+    "victim_asns": [
+      60633
+    ],
+    "attacker_asns": [
+      12347
+    ],
+    "total_ases": 73332,
+    "rpki_adoption": 0.3,
+    "rpki_nodes_count": 21992
+  },
+  "announcements": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 60633,
+      "as_path": [
+        60633
+      ],
+      "next_hop_asn": 60633,
+      "timestamp": 1768351892,
+      "timestamp_readable": "2026-01-13 19:51:32",
+      "origin_type": "VICTIM",
+      "is_attack": false
+    },
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 12347,
+      "as_path": [
+        12347
+      ],
+      "next_hop_asn": 12347,
+      "timestamp": 1768353159,
+      "timestamp_readable": "2026-01-13 20:12:39",
+      "origin_type": "ATTACKER",
+      "is_attack": true
+    }
+  ],
+  "statistics": {
+    "total_announcements": 2,
+    "attack_announcements": 1,
+    "legitimate_announcements": 1
+  }
+}

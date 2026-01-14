@@ -10,13 +10,15 @@ from .post_rov import (
     ShortestPathPrefixHijack,
     SuperprefixPrefixHijack,
 )
-from .pre_rov import PrefixHijack, SubprefixHijack
+from .pre_rov import BogonInjection, PrefixHijack, RouteFlapping, SubprefixHijack
 from .valid_prefix import ValidPrefix
 from .victims_prefix import VictimsPrefix
 
 __all__ = [
     "AccidentalRouteLeak",
+    "BogonInjection",
     "PrefixHijack",
+    "RouteFlapping",
     "SubprefixHijack",
     "NonRoutedPrefixHijack",
     "NonRoutedSuperprefixHijack",

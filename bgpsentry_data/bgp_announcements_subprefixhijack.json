@@ -1,0 +1,26 @@
+[
+  {
+    "prefix": "1.2.0.0/16",
+    "origin_asn": 131467,
+    "as_path": [
+      131467
+    ],
+    "next_hop_asn": 131467,
+    "timestamp": 1768351797,
+    "timestamp_readable": "2026-01-13 19:49:57",
+    "origin_type": "VICTIM",
+    "is_attack": false
+  },
+  {
+    "prefix": "1.2.3.0/24",
+    "origin_asn": 205766,
+    "as_path": [
+      205766
+    ],
+    "next_hop_asn": 205766,
+    "timestamp": 1768353448,
+    "timestamp_readable": "2026-01-13 20:17:28",
+    "origin_type": "ATTACKER",
+    "is_attack": true
+  }
+]

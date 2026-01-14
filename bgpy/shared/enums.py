@@ -65,12 +65,83 @@ class ROAValidity(YamlAbleEnum):
     INVALID: int = 2
 
 
-class Timestamps(YamlAbleEnum):
-    """Different timestamps to use"""
+# Module-level storage for base timestamp (used by Timestamps class)
+_bgp_simulation_base_timestamp: int | None = None
 
-    # Victim is always first
+
+class Timestamps(YamlAbleEnum):
+    """Different timestamps to use
+
+    Supports both legacy (0, 1) and realistic Unix timestamps.
+    For BGPSentry and realistic simulations, use the generator methods.
+    """
+
+    # Legacy values for backwards compatibility
     VICTIM: int = 0
     ATTACKER: int = 1
+
+    @staticmethod
+    def set_base_timestamp(timestamp: int | None = None) -> None:
+        """Set the base timestamp for realistic timing
+
+        Args:
+            timestamp: Unix timestamp to use as base (default: current time)
+        """
+        import time
+        global _bgp_simulation_base_timestamp
+        _bgp_simulation_base_timestamp = timestamp if timestamp is not None else int(time.time())
+
+    @staticmethod
+    def get_base_timestamp() -> int:
+        """Get the base timestamp, initializing if needed"""
+        global _bgp_simulation_base_timestamp
+        if _bgp_simulation_base_timestamp is None:
+            Timestamps.set_base_timestamp()
+        return _bgp_simulation_base_timestamp
+
+    @staticmethod
+    def reset_base_timestamp() -> None:
+        """Reset base timestamp (useful for multiple simulations)"""
+        global _bgp_simulation_base_timestamp
+        _bgp_simulation_base_timestamp = None
+
+    @staticmethod
+    def get_victim_timestamp(base_time: int | None = None) -> int:
+        """Generate realistic victim announcement timestamp
+
+        Victims announce early (0-5 minutes after base time).
+        This represents normal BGP route establishment.
+
+        Args:
+            base_time: Base Unix timestamp (default: use module base_timestamp)
+
+        Returns:
+            Unix timestamp for victim announcement
+        """
+        import random
+        if base_time is None:
+            base_time = Timestamps.get_base_timestamp()
+        # Victim announces early: 0-5 minutes (0-300 seconds)
+        return base_time + random.randint(0, 300)
+
+    @staticmethod
+    def get_attacker_timestamp(base_time: int | None = None) -> int:
+        """Generate realistic attacker announcement timestamp
+
+        Attackers announce later (10-30 minutes after base time).
+        This represents hijack happening after legitimate routes.
+
+        Args:
+            base_time: Base Unix timestamp (default: use module base_timestamp)
+
+        Returns:
+            Unix timestamp for attacker announcement
+        """
+        import random
+        if base_time is None:
+            base_time = Timestamps.get_base_timestamp()
+        # Attacker announces later: 10-30 minutes (600-1800 seconds)
+        return base_time + random.randint(600, 1800)
 
 
 class Prefixes(YamlAbleEnum):
@@ -83,6 +154,8 @@ class Prefixes(YamlAbleEnum):
     # Prefix always belongs to victim
     PREFIX: str = "1.2.0.0/16"
     SUBPREFIX: str = "1.2.3.0/24"
+    # Bogon prefix (RFC 1918 private address space - should never appear in BGP)
+    BOGON_PREFIX: str = "10.0.0.0/8"
 
 
 class ASNs(YamlAbleEnum):

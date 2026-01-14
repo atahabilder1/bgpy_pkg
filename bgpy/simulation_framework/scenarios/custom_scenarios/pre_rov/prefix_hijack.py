@@ -43,7 +43,7 @@ class PrefixHijack(VictimsPrefix):
                 self.scenario_config.AnnCls(
                     prefix=Prefixes.PREFIX.value,
                     as_path=(attacker_asn,),
-                    timestamp=Timestamps.ATTACKER.value,
+                    timestamp=Timestamps.get_attacker_timestamp(),  # Realistic timestamp
                 )
             )
         return tuple(anns)

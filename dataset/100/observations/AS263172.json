@@ -1,0 +1,35 @@
+{
+  "asn": 263172,
+  "is_rpki_node": false,
+  "total_observations": 1,
+  "attack_observations": 0,
+  "legitimate_observations": 1,
+  "observations": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 270440,
+      "as_path": [
+        263172,
+        7049,
+        52294,
+        13335,
+        9304,
+        4809,
+        58717,
+        199524,
+        28260,
+        270440
+      ],
+      "as_path_length": 10,
+      "next_hop_asn": 7049,
+      "timestamp": 1768355774,
+      "timestamp_readable": "2026-01-13 20:56:14",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "VICTIM",
+      "label": "LEGITIMATE",
+      "is_attack": false,
+      "observed_by_asn": 263172,
+      "observer_is_rpki": false
+    }
+  ]
+}

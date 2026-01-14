@@ -36,7 +36,7 @@ class VictimsPrefix(Scenario):
                     prefix=Prefixes.PREFIX.value,
                     next_hop_asn=victim_asn,
                     as_path=(victim_asn,),
-                    timestamp=Timestamps.VICTIM.value,
+                    timestamp=Timestamps.get_victim_timestamp(),  # Realistic timestamp
                     seed_asn=victim_asn,
                     recv_relationship=Relationships.ORIGIN,
                 )

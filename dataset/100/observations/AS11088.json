@@ -1,0 +1,29 @@
+{
+  "asn": 11088,
+  "is_rpki_node": false,
+  "total_observations": 1,
+  "attack_observations": 1,
+  "legitimate_observations": 0,
+  "observations": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 41489,
+      "as_path": [
+        11088,
+        19383,
+        174,
+        41489
+      ],
+      "as_path_length": 4,
+      "next_hop_asn": 19383,
+      "timestamp": 1768357411,
+      "timestamp_readable": "2026-01-13 21:23:31",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "ATTACKER",
+      "label": "PREFIX_HIJACK",
+      "is_attack": true,
+      "observed_by_asn": 11088,
+      "observer_is_rpki": false
+    }
+  ]
+}

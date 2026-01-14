@@ -1,0 +1,51 @@
+{
+  "asn": 40857,
+  "is_rpki_node": true,
+  "total_observations": 2,
+  "attack_observations": 0,
+  "legitimate_observations": 2,
+  "observations": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 47849,
+      "as_path": [
+        40857,
+        33657,
+        3356,
+        57344,
+        47849
+      ],
+      "as_path_length": 5,
+      "next_hop_asn": 33657,
+      "timestamp": 1768355743,
+      "timestamp_readable": "2026-01-13 20:55:43",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "VICTIM",
+      "label": "LEGITIMATE",
+      "is_attack": false,
+      "observed_by_asn": 40857,
+      "observer_is_rpki": true
+    },
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 32016,
+      "as_path": [
+        40857,
+        7029,
+        6461,
+        7385,
+        32016
+      ],
+      "as_path_length": 5,
+      "next_hop_asn": 7029,
+      "timestamp": 1768355789,
+      "timestamp_readable": "2026-01-13 20:56:29",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "VICTIM",
+      "label": "LEGITIMATE",
+      "is_attack": false,
+      "observed_by_asn": 40857,
+      "observer_is_rpki": false
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "simulation_metadata": {
+    "scenario": "RealisticPrefixHijack",
+    "base_timestamp": 1763509259,
+    "base_time_readable": "2025-11-18 18:40:59",
+    "attack_delay_seconds": 600,
+    "victim_prefix": "1.2.0.0/16",
+    "attacker_asn": 136434,
+    "victim_asn": 40739,
+    "total_ases": 73332,
+    "rpki_observers": 21992,
+    "rpki_sampled": 20
+  },
+  "temporal_analysis": {
+    "earliest_observation": 1763509387,
+    "earliest_observation_readable": "2025-11-18 18:43:07",
+    "latest_observation": 1763510018,
+    "latest_observation_readable": "2025-11-18 18:53:38",
+    "convergence_window_seconds": 631,
+    "total_observations": 20,
+    "legitimate_count": 1,
+    "attack_count": 19
+  },
+  "announcement_timeline": [
+    {
+      "origin_asn": 40739,
+      "prefix": "1.2.0.0/16",
+      "timestamp": 1763509373,
+      "timestamp_readable": "2025-11-18 18:42:53",
+      "role": "VICTIM"
+    },
+    {
+      "origin_asn": 136434,
+      "prefix": "1.2.0.0/16",
+      "timestamp": 1763509973,
+      "timestamp_readable": "2025-11-18 18:52:53",
+      "role": "ATTACKER"
+    }
+  ]
+}

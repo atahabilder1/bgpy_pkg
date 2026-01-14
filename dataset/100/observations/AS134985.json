@@ -1,0 +1,38 @@
+{
+  "asn": 134985,
+  "is_rpki_node": false,
+  "total_observations": 1,
+  "attack_observations": 0,
+  "legitimate_observations": 1,
+  "observations": [
+    {
+      "prefix": "1.2.0.0/16",
+      "origin_asn": 15125,
+      "as_path": [
+        134985,
+        38195,
+        64098,
+        46562,
+        8100,
+        9009,
+        8359,
+        49063,
+        40676,
+        36236,
+        3132,
+        263229,
+        15125
+      ],
+      "as_path_length": 13,
+      "next_hop_asn": 38195,
+      "timestamp": 1768356001,
+      "timestamp_readable": "2026-01-13 21:00:01",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "VICTIM",
+      "label": "LEGITIMATE",
+      "is_attack": false,
+      "observed_by_asn": 134985,
+      "observer_is_rpki": false
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "asn": 30917,
+  "is_rpki_node": false,
+  "total_observations": 1,
+  "attack_observations": 1,
+  "legitimate_observations": 0,
+  "observations": [
+    {
+      "prefix": "10.0.0.0/8",
+      "origin_asn": 61938,
+      "as_path": [
+        30917,
+        5588,
+        52320,
+        61599,
+        262847,
+        61938
+      ],
+      "as_path_length": 6,
+      "next_hop_asn": 5588,
+      "timestamp": 1768356338,
+      "timestamp_readable": "2026-01-13 21:05:38",
+      "recv_relationship": "PROVIDERS",
+      "origin_type": "ATTACKER",
+      "label": "BOGON_INJECTION",
+      "is_attack": true,
+      "observed_by_asn": 30917,
+      "observer_is_rpki": false
+    }
+  ]
+}
