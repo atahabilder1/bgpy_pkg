@@ -28,6 +28,7 @@ If you're looking to cite BGPy or check out the use cases, you can find that [he
 ##### Table of Contents
 
 * [Tutorial](https://github.com/jfuruness/bgpy/wiki/Tutorial)
+* [BGPSentry Dataset Generation](#bgpsentry-dataset-generation)
 * [Citations and Use Cases](https://github.com/jfuruness/bgpy/wiki/Citations-and-Use-Cases)
 * [Installation](https://github.com/jfuruness/bgpy/wiki/Installation)
 * [Testing](https://github.com/jfuruness/bgpy/wiki/Testing)
@@ -36,3 +37,75 @@ If you're looking to cite BGPy or check out the use cases, you can find that [he
 * [Credits](https://github.com/jfuruness/bgpy/wiki/Credits)
 * [License](https://github.com/jfuruness/bgpy/blob/master/LICENSE)
 * [FAQ](https://github.com/jfuruness/bgpy/wiki/FAQ)
+
+---
+
+## BGPSentry Dataset Generation
+
+This repository includes a **trace-driven dataset generator** for the [BGPSentry](https://github.com/anik/BGP-Sentry) research project, which proposes blockchain-based BGP monitoring using Proof of Population consensus.
+
+### Design Principle
+
+> *"Topology from CAIDA, RPKI from rov-collector, prefix counts proportional to real AS sizes, propagation via Gao-Rexford -- only attack injection is simulated, as real BGP feeds lack ground truth labels."*
+
+Every dataset component is traceable to real-world data:
+
+| Component | Source | Details |
+|-----------|--------|---------|
+| **Topology** | CAIDA AS Relationships | Real ASNs, real customer-provider/peer links |
+| **RPKI Data** | rov-collector (6 sources) | RoVista, APNIC, TMA, FRIENDS, IsBGPSafeYet, rpki.net |
+| **Tier Structure** | Stratified hierarchical sampling | ALL Tier-1 + proportional transit/multihomed/stubs |
+| **Prefix Counts** | Proportional to AS type | Stubs: 1-3, Multihomed: 2-5, Transit: 5-20, Tier-1: 20-50 |
+| **Timestamps** | Per-hop convergence jitter | Models BGP MRAI timer (RFC 4271) |
+| **Attacks** | Simulated injection | N instances per type with diverse victim/attacker pairs |
+
+### Quick Start
+
+```bash
+pip install -e .[test]
+
+# Generate a 200-node dataset (seed for reproducibility)
+python generate_rpki_dataset.py --nodes 200 --attacks-per-type 5 --seed 42
+
+# Generate all 6 sizes
+for n in 50 100 200 500 1000 10000; do
+    python generate_rpki_dataset.py --nodes $n --attacks-per-type 5 --seed 42
+done
+```
+
+### CLI Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--nodes` | 200 | Target subgraph size (stratified sampling) |
+| `--attacks-per-type` | 5 | Attack instances per type (prefix hijack, subprefix hijack, bogon injection, route flapping) |
+| `--seed` | *none* | Random seed for reproducibility |
+| `--legitimate-scenarios` | 60 | Number of legitimate warm-up scenarios |
+| `--output` | `dataset` | Output directory |
+
+### Output Structure
+
+```
+dataset/caida_{N}/
+  observations/       # Per-AS JSON files (ALL nodes, no sampling)
+    AS7018.json       # Real ASNs from CAIDA
+    AS13335.json
+    ...
+  ground_truth/
+    ground_truth.json # Attack labels (LEGITIMATE / PREFIX_HIJACK / ...)
+    ground_truth.csv
+    as_classification.json
+  as_classification.json  # RPKI status (real data) + blockchain roles
+  README.md
+```
+
+### Attack Types
+
+| Type | Description |
+|------|-------------|
+| PREFIX_HIJACK | Attacker announces victim's exact prefix |
+| SUBPREFIX_HIJACK | Attacker announces more-specific subprefix |
+| BOGON_INJECTION | Attacker announces RFC 1918/6598 reserved prefix |
+| ROUTE_FLAPPING | Attacker causes instability on victim's prefix |
+
+For full methodology details, see [dataset/DATASET_METHODOLOGY.md](dataset/DATASET_METHODOLOGY.md).

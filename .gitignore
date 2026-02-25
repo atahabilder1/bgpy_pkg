@@ -152,3 +152,9 @@ tags
 
 # PyCharm
 .idea/
+
+# Large datasets (keep only caida_75 and caida_150 in git)
+dataset/caida_300/
+dataset/caida_750/
+dataset/caida_1501/
+dataset/caida_12881/

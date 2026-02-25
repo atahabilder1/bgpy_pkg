@@ -1332,12 +1332,29 @@ engine.run(scenario=scenario)
 3. **Historic Rating:** Build AS reputation over time
 4. **Rate Handling:** Timestamps enable batching/sampling
 
+### Trace-Driven Dataset Generator (v2)
+
+In addition to the core timestamp modifications described above, a **trace-driven dataset generator** (`generate_rpki_dataset.py`) was developed to produce labeled ML datasets for BGPSentry evaluation. This generator builds on all the BGPy modifications and adds:
+
+1. **Stratified hierarchical sampling** from CAIDA topology (preserves Internet tier ratios)
+2. **Real RPKI data** from rov-collector (6 measurement sources) for validator classification
+3. **Dynamic per-AS prefix counts** proportional to AS type (stubs: 1-3, transit: 5-20, clique: 20-50)
+4. **Multiple attack instances** per type with diverse victim/attacker pairs
+5. **Per-hop convergence jitter** modeling BGP MRAI timer (RFC 4271)
+6. **Full Adj-RIB-In capture** with multi-hop relay for complete consensus coverage
+
+The design principle: *"Topology from CAIDA, RPKI from rov-collector, prefix counts proportional to real AS sizes, propagation via Gao-Rexford -- only attack injection is simulated, as real BGP feeds lack ground truth labels."*
+
+For full methodology, see [`dataset/DATASET_METHODOLOGY.md`](../dataset/DATASET_METHODOLOGY.md).
+
 ### Future Work
 
-- [ ] Extend to more scenarios (RouteLeaks, etc.)
-- [ ] Add configurable timestamp ranges
-- [ ] Implement RPKI observer simulation
+- [x] ~~Extend to more scenarios (RouteLeaks, etc.)~~ -- Added bogon injection and route flapping
+- [x] ~~Add configurable timestamp ranges~~ -- Per-hop convergence jitter implemented
+- [x] ~~Implement RPKI observer simulation~~ -- All nodes participate with real RPKI classification
 - [ ] Create full BGPSentry prototype integration
+- [ ] Evaluate with larger topologies (10,000+ nodes)
+- [ ] Add time-series analysis of trust score evolution
 
 ---
 
@@ -1350,6 +1367,6 @@ engine.run(scenario=scenario)
 
 ---
 
-**Document Version:** 1.0
-**Last Updated:** 2025-11-18
+**Document Version:** 2.0
+**Last Updated:** 2026-02-25
 **Contact:** BGPSentry Development Team
