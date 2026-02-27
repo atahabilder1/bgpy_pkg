@@ -455,7 +455,105 @@ dataset/
 
 ---
 
-## 9. How to Reproduce
+## 9. Small Topology Mode (10-20 Nodes)
+
+### 9.1 Why Standard Stratified Sampling Doesn't Work for Small Sizes
+
+The standard `extract_caida_subgraph()` always includes ALL ~19 Tier-1 input_clique ASes, making the minimum subgraph ~30+ nodes (before bridge reconnection adds more). For datasets with 10-20 nodes, a different approach is needed.
+
+### 9.2 Top-Down Hierarchical Walk Algorithm
+
+Instead of stratified sampling, small mode uses a **top-down hierarchical walk**:
+
+```
+Algorithm: extract_small_caida_subgraph(max_size)
+
+1. Build full CAIDA AS graph (same as standard mode)
+2. Pick 2-3 Tier-1 ASes (randomly from input_clique, NOT all 19)
+3. For each Tier-1 AS, walk down to 1-2 direct transit customers
+4. For all selected ASes, walk down to multihomed/stub customers
+   until budget is filled
+5. Override input_clique_asns to only the 2-3 selected Tier-1 ASes
+```
+
+**Key difference from stratified sampling:** Connectivity is guaranteed by construction — every child node was discovered by walking from a parent already in the set. No bridge reconnection is needed.
+
+### 9.3 Reduced Prefix Counts
+
+Small topologies use reduced prefix counts to keep the dataset manageable:
+
+| AS Type | Standard Mode | Small Mode |
+|---------|--------------|------------|
+| Input clique (Tier-1) | 20-50 | 3-5 |
+| Transit | 5-20 | 2-4 |
+| Multihomed | 2-5 | 1-2 |
+| Stubs | 1-3 | 1 |
+
+### 9.4 Topology Graph Output
+
+Small mode generates two topology files:
+
+- **`topology.json`**: Structured topology with nodes (ASN, type, RPKI status, degree, neighbors), edges (source, target, relationship), adjacency list, DOT format string, and summary stats.
+- **`topology.dot`**: Graphviz DOT file for direct rendering. Paste into [graphviz.org](https://dreampuf.github.io/GraphvizOnline/) to visualize.
+
+The README also includes inline node/edge tables and the DOT format for copy-paste.
+
+### 9.5 Enhanced Announcement Realism
+
+Small mode (and all modes) now include BGP UPDATE message structure fields in each observation:
+
+```json
+{
+  "bgp_update": {
+    "type": "UPDATE",
+    "withdrawn_routes": [],
+    "path_attributes": {
+      "ORIGIN": "IGP",
+      "AS_PATH": [3356, 174, 12345],
+      "NEXT_HOP": 12345,
+      "LOCAL_PREF": 100,
+      "MED": 0,
+      "COMMUNITIES": ["12345:100", "no-export"]
+    },
+    "nlri": ["44.0.0.0/24"]
+  },
+  "communities": ["12345:100", "no-export"],
+  "is_withdrawal": false
+}
+```
+
+Community generation rules:
+- `"<origin_asn>:100"` — informational origin community
+- `"no-export"` — for customer-learned or self-originated routes
+- These are output-only — bgpy's engine doesn't process them
+
+### 9.6 Multi-Prefix Attacks
+
+In small mode, each attack round targets 2-3 victim prefixes (instead of 1), producing more realistic multi-prefix hijack scenarios.
+
+### 9.7 Adjusted Defaults for Small Mode
+
+| Parameter | Standard Default | Small Mode Default |
+|-----------|-----------------|-------------------|
+| Legitimate scenarios | 60 | 10 |
+| Attacks per type | 5 | 2 |
+| Tier-1 ASes | All ~19 | 2-3 |
+
+### 9.8 Trade-offs
+
+- **Fewer Tier-1 ASes** = less path diversity. With only 2-3 Tier-1 ASes (instead of all 19), there are fewer alternative paths through the core.
+- **Smaller network** = more boundary effects. A higher fraction of ASes are at the subgraph boundary.
+- **Benefit:** Complete visibility of every node's behavior, easy to inspect and visualize, fast to generate.
+
+### 9.9 Usage
+
+```bash
+python generate_rpki_dataset.py --nodes 15 --small --attacks-per-type 2 --seed 42
+```
+
+---
+
+## 10. How to Reproduce
 
 ### Prerequisites
 
@@ -485,11 +583,12 @@ python generate_rpki_dataset.py --nodes 10000 --attacks-per-type 5 --seed 42
 | `--seed-asn` | *(auto)* | Kept for backward compatibility (ignored in stratified mode). |
 | `--adoption` | 0.37 | RPKI rate for Zoo topologies only. Ignored for CAIDA (uses real data). |
 | `--legitimate-scenarios` | 60 | Number of legitimate warm-up scenarios. |
+| `--small` | `false` | Small topology mode (top-down walk, 10-25 nodes). Reduces defaults. |
 | `--output` | `dataset` | Output directory. |
 
 ---
 
-## 10. Limitations and Assumptions
+## 11. Limitations and Assumptions
 
 1. **CAIDA snapshot dependency.** The subgraph depends on the CAIDA snapshot used. bgpy's collector downloads and caches a specific snapshot. Different snapshots may produce different subgraphs. Use `--seed` for reproducible random selection within a snapshot.
 
@@ -505,7 +604,7 @@ python generate_rpki_dataset.py --nodes 10000 --attacks-per-type 5 --seed 42
 
 ---
 
-## 11. Summary: Why This Is the Right Approach
+## 12. Summary: Why This Is the Right Approach
 
 | Requirement | Full CAIDA (Approach 1) | Zoo Topologies (Approach 2) | **CAIDA Subgraph (Approach 3)** |
 |-------------|------------------------|----------------------------|-------------------------------|
@@ -525,7 +624,7 @@ The trace-driven CAIDA subgraph approach is the only one that satisfies all requ
 
 ---
 
-## 12. References
+## 13. References
 
 ```bibtex
 @misc{caida_as_relationships,

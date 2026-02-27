@@ -34,6 +34,7 @@ Output Structure:
 Usage:
     python generate_rpki_dataset.py                                          # default 200 nodes
     python generate_rpki_dataset.py --nodes 200 --attacks-per-type 5 --seed 42
+    python generate_rpki_dataset.py --nodes 15 --small --seed 42             # small mode (10-25 nodes)
     python generate_rpki_dataset.py --topology ASN                           # Zoo (legacy)
 """
 
@@ -327,6 +328,375 @@ def extract_caida_subgraph(
     )
 
     return as_graph_info, set(subgraph_asns), full_graph
+
+
+def extract_small_caida_subgraph(
+    max_size: int = 15,
+    seed_asn: Optional[int] = None,
+) -> tuple[ASGraphInfo, set[int], "ASGraph"]:
+    """Extract a small (10-25 node) connected subgraph via top-down hierarchical walk.
+
+    Standard stratified sampling requires ALL ~19 input_clique ASes, making
+    the minimum subgraph ~30+ nodes.  For 10-25 nodes we instead:
+      1. Pick 2-3 Tier-1 ASes (not all 19)
+      2. Walk down to 1-2 direct transit customers per Tier-1
+      3. Fill remaining budget with multihomed/stub customers
+    Connectivity is guaranteed by construction (every child has a parent in
+    the set).  The returned ASGraphInfo overrides input_clique_asns to only
+    the 2-3 selected Tier-1 ASes.
+
+    Args:
+        max_size: Target number of ASes (10-25 recommended).
+        seed_asn: Ignored (kept for CLI compat).
+
+    Returns:
+        (ASGraphInfo, set_of_real_asns, full_graph)
+    """
+    print(f"\n[CAIDA-SMALL] Building full CAIDA AS topology...")
+    full_graph = CAIDAASGraphConstructor().run()
+    print(f"[CAIDA-SMALL] Full topology: {len(full_graph.as_dict)} ASes")
+
+    clique_asns = set(full_graph.asn_groups.get(ASGroups.INPUT_CLIQUE.value, frozenset()))
+    etc_asns = set(full_graph.asn_groups.get(ASGroups.ETC.value, frozenset()))
+    mh_asns = set(full_graph.asn_groups.get(ASGroups.MULTIHOMED.value, frozenset()))
+    stub_asns = set(full_graph.asn_groups.get(ASGroups.STUBS.value, frozenset()))
+
+    # Step 1: Pick 2-3 Tier-1 ASes
+    num_clique = min(random.randint(2, 3), len(clique_asns))
+    selected_clique = set(random.sample(sorted(clique_asns), num_clique))
+    sampled: set[int] = set(selected_clique)
+
+    print(f"[CAIDA-SMALL] Selected {num_clique} Tier-1 ASes: {sorted(selected_clique)}")
+
+    # Step 2: Walk down to direct transit customers (1-2 per Tier-1)
+    transit_added = 0
+    budget = max_size - len(sampled)
+    for clique_asn in sorted(selected_clique):
+        if budget <= 0:
+            break
+        as_obj = full_graph.as_dict[clique_asn]
+        # Find transit customers of this Tier-1
+        transit_customers = [
+            c.asn for c in as_obj.customers
+            if c.asn in etc_asns and c.asn not in sampled
+        ]
+        random.shuffle(transit_customers)
+        n_pick = min(random.randint(1, 2), len(transit_customers), budget)
+        for t_asn in transit_customers[:n_pick]:
+            sampled.add(t_asn)
+            transit_added += 1
+            budget -= 1
+
+    print(f"[CAIDA-SMALL] Added {transit_added} transit customers")
+
+    # Step 3: Fill remaining with multihomed/stub customers of nodes already in set
+    # Walk one more level down
+    mh_added = 0
+    stub_added = 0
+    parent_asns = sorted(sampled)  # snapshot before filling
+    random.shuffle(parent_asns)
+
+    for parent_asn in parent_asns:
+        if budget <= 0:
+            break
+        as_obj = full_graph.as_dict[parent_asn]
+        children = [c.asn for c in as_obj.customers if c.asn not in sampled]
+        random.shuffle(children)
+        for child_asn in children:
+            if budget <= 0:
+                break
+            sampled.add(child_asn)
+            budget -= 1
+            if child_asn in mh_asns:
+                mh_added += 1
+            elif child_asn in stub_asns:
+                stub_added += 1
+            else:
+                transit_added += 1
+
+    print(f"[CAIDA-SMALL] After walk: {len(sampled)} ASes "
+          f"(clique={num_clique}, transit={transit_added}, "
+          f"multihomed={mh_added}, stubs={stub_added})")
+
+    subgraph_asns = frozenset(sampled)
+
+    # Reconstruct links (only where BOTH endpoints are in subgraph)
+    cp_links: set[CPLink] = set()
+    peer_links_set: set[PeerLink] = set()
+
+    for asn in subgraph_asns:
+        as_obj = full_graph.as_dict[asn]
+        for provider in as_obj.providers:
+            if provider.asn in subgraph_asns:
+                cp_links.add(CPLink(customer_asn=asn, provider_asn=provider.asn))
+        for customer in as_obj.customers:
+            if customer.asn in subgraph_asns:
+                cp_links.add(CPLink(customer_asn=customer.asn, provider_asn=asn))
+        for peer in as_obj.peers:
+            if peer.asn in subgraph_asns:
+                peer_links_set.add(PeerLink(as_obj.asn, peer.asn))
+
+    # Override input_clique to only the selected 2-3 Tier-1 ASes
+    input_clique_asns = frozenset(selected_clique)
+    ixp_asns = frozenset(
+        asn for asn in subgraph_asns if full_graph.as_dict[asn].ixp
+    )
+
+    # Find unlinked ASes
+    linked_asns: set[int] = set()
+    for link in cp_links:
+        linked_asns.add(link.customer_asn)
+        linked_asns.add(link.provider_asn)
+    for link in peer_links_set:
+        linked_asns.update(link.asns)
+    unlinked = frozenset(subgraph_asns - linked_asns)
+
+    # Topology stats
+    stubs_count = sum(1 for asn in subgraph_asns if full_graph.as_dict[asn].stub)
+    transit_count = sum(1 for asn in subgraph_asns if full_graph.as_dict[asn].transit)
+    mh_count = sum(1 for asn in subgraph_asns if full_graph.as_dict[asn].multihomed)
+
+    print(f"[CAIDA-SMALL] Subgraph: {len(subgraph_asns)} ASes (top-down walk)")
+    print(f"[CAIDA-SMALL] Links: {len(cp_links)} CP + {len(peer_links_set)} peer")
+    print(f"[CAIDA-SMALL] Input clique: {len(input_clique_asns)}, Transit: {transit_count}, "
+          f"Multihomed: {mh_count}, Stubs: {stubs_count}")
+    if unlinked:
+        print(f"[CAIDA-SMALL] {len(unlinked)} ASes have no links in subgraph")
+
+    as_graph_info = ASGraphInfo(
+        customer_provider_links=frozenset(cp_links),
+        peer_links=frozenset(peer_links_set),
+        input_clique_asns=input_clique_asns,
+        ixp_asns=ixp_asns,
+        unlinked_asns=unlinked,
+    )
+
+    return as_graph_info, set(subgraph_asns), full_graph
+
+
+def generate_small_prefix_assignments(
+    as_graph: ASGraph,
+    subgraph_asns: set[int],
+) -> dict[int, list[str]]:
+    """Assign reduced prefix counts for small (10-25 node) topologies.
+
+    - Input clique: 3-5 prefixes (/16-/20)
+    - Transit: 2-4 prefixes (/18-/24)
+    - Multihomed: 1-2 prefixes (/22-/24)
+    - Stubs: 1 prefix (/24)
+    """
+    allocator = _PrefixAllocator()
+    assignments: dict[int, list[str]] = {}
+
+    for asn in sorted(subgraph_asns):
+        as_obj = as_graph.as_dict[asn]
+        prefixes: list[str] = []
+
+        if as_obj.input_clique:
+            count = random.randint(3, 5)
+            for _ in range(count):
+                plen = random.choice([16, 17, 18, 19, 20])
+                prefixes.append(allocator.allocate(plen))
+        elif as_obj.transit and not as_obj.input_clique:
+            count = random.randint(2, 4)
+            for _ in range(count):
+                plen = random.choice([18, 19, 20, 21, 22, 23, 24])
+                prefixes.append(allocator.allocate(plen))
+        elif as_obj.multihomed:
+            count = random.randint(1, 2)
+            for _ in range(count):
+                plen = random.choice([22, 23, 24])
+                prefixes.append(allocator.allocate(plen))
+        else:
+            # Stub: 1 prefix
+            prefixes.append(allocator.allocate(24))
+
+        assignments[asn] = prefixes
+
+    total_prefixes = sum(len(v) for v in assignments.values())
+    print(f"[PREFIX-SMALL] Assigned {total_prefixes} prefixes to {len(assignments)} ASes")
+    return assignments
+
+
+# ── Topology Graph Generation ─────────────────────────────────────────
+
+def generate_topology_graph(
+    as_graph_info: ASGraphInfo,
+    subgraph_asns: set[int],
+    rpki_asns: frozenset[int],
+    full_graph: Optional["ASGraph"],
+    output_dir: Path,
+) -> dict:
+    """Generate topology.json and topology.dot for small datasets.
+
+    Produces:
+    - Nodes list with ASN, type, RPKI status, degree, neighbors
+    - Edges list with source, target, relationship
+    - Adjacency list per ASN
+    - DOT format string for Graphviz rendering
+    - Summary stats
+
+    Args:
+        as_graph_info: The ASGraphInfo for the subgraph.
+        subgraph_asns: Set of ASNs in the subgraph.
+        rpki_asns: Set of RPKI-enabled ASNs.
+        full_graph: Full CAIDA graph (for type lookup), or None.
+        output_dir: Directory to save topology.json and topology.dot.
+
+    Returns:
+        The topology dict (also saved to disk).
+    """
+    # Build adjacency from links
+    adjacency: dict[int, dict[str, list[int]]] = {
+        asn: {"customers": [], "providers": [], "peers": []}
+        for asn in subgraph_asns
+    }
+
+    edges: list[dict] = []
+    for link in as_graph_info.customer_provider_links:
+        if link.customer_asn in subgraph_asns and link.provider_asn in subgraph_asns:
+            adjacency[link.customer_asn]["providers"].append(link.provider_asn)
+            adjacency[link.provider_asn]["customers"].append(link.customer_asn)
+            edges.append({
+                "source": link.provider_asn,
+                "target": link.customer_asn,
+                "relationship": "customer-provider",
+                "provider": link.provider_asn,
+                "customer": link.customer_asn,
+            })
+
+    for link in as_graph_info.peer_links:
+        asn_list = sorted(link.asns)
+        if len(asn_list) == 2 and all(a in subgraph_asns for a in asn_list):
+            adjacency[asn_list[0]]["peers"].append(asn_list[1])
+            adjacency[asn_list[1]]["peers"].append(asn_list[0])
+            edges.append({
+                "source": asn_list[0],
+                "target": asn_list[1],
+                "relationship": "peer-peer",
+            })
+
+    # Build nodes list
+    nodes: list[dict] = []
+    for asn in sorted(subgraph_asns):
+        adj = adjacency[asn]
+        degree = len(adj["customers"]) + len(adj["providers"]) + len(adj["peers"])
+
+        # Determine AS type
+        if asn in as_graph_info.input_clique_asns:
+            as_type = "clique"
+        elif full_graph and asn in full_graph.as_dict:
+            as_obj = full_graph.as_dict[asn]
+            if as_obj.stub:
+                as_type = "stub"
+            elif as_obj.multihomed:
+                as_type = "multihomed"
+            elif as_obj.transit:
+                as_type = "transit"
+            else:
+                as_type = "unknown"
+        else:
+            as_type = "unknown"
+
+        neighbors = sorted(set(adj["customers"] + adj["providers"] + adj["peers"]))
+        nodes.append({
+            "asn": asn,
+            "type": as_type,
+            "rpki": asn in rpki_asns,
+            "degree": degree,
+            "neighbors": neighbors,
+        })
+
+    # Build DOT format string
+    dot_lines = ['digraph topology {', '    rankdir=TB;', '    node [shape=box];', '']
+    # Node declarations with styling
+    for node in nodes:
+        rpki_label = "RPKI" if node["rpki"] else "non-RPKI"
+        style = 'style=filled,fillcolor=lightgreen' if node["rpki"] else 'style=filled,fillcolor=lightyellow'
+        if node["type"] == "clique":
+            style += ',shape=doubleoctagon'
+        elif node["type"] == "transit":
+            style += ',shape=hexagon'
+        elif node["type"] == "multihomed":
+            style += ',shape=ellipse'
+        else:
+            style += ',shape=box'
+        dot_lines.append(
+            f'    AS{node["asn"]} [label="AS{node["asn"]}\\n'
+            f'{node["type"]}\\n{rpki_label}",{style}];'
+        )
+    dot_lines.append('')
+
+    # Edge declarations
+    for edge in edges:
+        if edge["relationship"] == "customer-provider":
+            dot_lines.append(
+                f'    AS{edge["provider"]} -> AS{edge["customer"]} '
+                f'[label="c-p",color=blue];'
+            )
+        else:
+            dot_lines.append(
+                f'    AS{edge["source"]} -> AS{edge["target"]} '
+                f'[label="peer",color=red,dir=both,style=dashed];'
+            )
+    dot_lines.append('}')
+    dot_string = '\n'.join(dot_lines)
+
+    # Summary stats
+    type_counts = {}
+    for node in nodes:
+        type_counts[node["type"]] = type_counts.get(node["type"], 0) + 1
+
+    summary = {
+        "total_nodes": len(nodes),
+        "total_edges": len(edges),
+        "cp_edges": sum(1 for e in edges if e["relationship"] == "customer-provider"),
+        "peer_edges": sum(1 for e in edges if e["relationship"] == "peer-peer"),
+        "tier_distribution": type_counts,
+        "rpki_nodes": sum(1 for n in nodes if n["rpki"]),
+        "non_rpki_nodes": sum(1 for n in nodes if not n["rpki"]),
+    }
+
+    topology = {
+        "nodes": nodes,
+        "edges": edges,
+        "adjacency": {str(asn): adjacency[asn] for asn in sorted(subgraph_asns)},
+        "dot": dot_string,
+        "summary": summary,
+    }
+
+    # Save files
+    with open(output_dir / "topology.json", 'w') as f:
+        json.dump(topology, f, indent=2)
+
+    with open(output_dir / "topology.dot", 'w') as f:
+        f.write(dot_string)
+
+    print(f"[TOPOLOGY] Saved topology.json and topology.dot ({len(nodes)} nodes, {len(edges)} edges)")
+    return topology
+
+
+# ── Community Generation Helper ─────────────────────────────────────
+
+def _generate_communities(
+    ann: Announcement,
+    recv_relationship,
+) -> list[str]:
+    """Generate realistic BGP community strings for an announcement.
+
+    - "no-export" for customer-learned routes
+    - "<origin_asn>:100" informational origin community
+    These are output-only — bgpy's engine doesn't process them.
+    """
+    communities: list[str] = []
+    origin_asn = ann.origin
+    communities.append(f"{origin_asn}:100")
+
+    rel_name = recv_relationship.name if hasattr(recv_relationship, 'name') else str(recv_relationship)
+    if rel_name in ("CUSTOMERS", "ORIGIN"):
+        communities.append("no-export")
+
+    return communities
 
 
 # ── Real-World RPKI Data ─────────────────────────────────────────────
@@ -862,6 +1232,22 @@ def announcement_to_dict(
         is_attack = False
         origin_type = "TRANSIT"
 
+    communities = _generate_communities(ann, ann.recv_relationship)
+
+    bgp_update = {
+        "type": "UPDATE",
+        "withdrawn_routes": [],
+        "path_attributes": {
+            "ORIGIN": "IGP",
+            "AS_PATH": list(ann.as_path),
+            "NEXT_HOP": ann.next_hop_asn,
+            "LOCAL_PREF": 100,
+            "MED": 0,
+            "COMMUNITIES": communities,
+        },
+        "nlri": [ann.prefix],
+    }
+
     return {
         "prefix": ann.prefix,
         "origin_asn": origin,
@@ -874,6 +1260,9 @@ def announcement_to_dict(
         "origin_type": origin_type,
         "label": label,
         "is_attack": is_attack,
+        "bgp_update": bgp_update,
+        "communities": communities,
+        "is_withdrawal": False,
     }
 
 
@@ -1164,6 +1553,7 @@ def generate_dataset(
     seed_asn: Optional[int] = None,
     attacks_per_type: int = 5,
     seed: Optional[int] = None,
+    small: bool = False,
 ):
     """
     Generate trace-driven dataset with individual AS observation files.
@@ -1177,6 +1567,7 @@ def generate_dataset(
         seed_asn: Optional seed ASN for CAIDA subgraph (ignored, kept for compat).
         attacks_per_type: Number of attack instances per attack type (default: 5).
         seed: Random seed for reproducibility.
+        small: Use small topology mode (top-down walk, 10-25 nodes).
     """
     # Set random seed if provided
     if seed is not None:
@@ -1185,12 +1576,15 @@ def generate_dataset(
 
     # Track whether we're using CAIDA subgraph mode (for metadata)
     is_caida_subgraph = False
+    is_small_mode = small and num_nodes <= 25
     full_graph_ref = None  # Keep full graph reference for prefix assignment
+    topology_data = None  # For small mode topology graph
 
     # Resolve topology
     as_graph_info = None
     fixed_rpki_asns = None
     prefix_assignments: dict[int, list[str]] = {}
+    subgraph_asns: set[int] = set()
 
     if topology and topology in ZOO_TOPOLOGIES:
         # ── Zoo Topology Mode (legacy) ──
@@ -1222,32 +1616,69 @@ def generate_dataset(
         # ── CAIDA Subgraph Mode (recommended, trace-driven) ──
         is_caida_subgraph = True
 
+        if is_small_mode:
+            # Override defaults for small mode
+            if num_legitimate_scenarios == 60:
+                num_legitimate_scenarios = 10
+            if attacks_per_type == 5:
+                attacks_per_type = 2
+
+        sampling_method = "top-down hierarchical walk" if is_small_mode else "stratified hierarchical sampling"
+
         print("=" * 60)
         print(f"BGPSentry Dataset Generator (CAIDA Subgraph, Trace-Driven)")
-        print(f"Extracting {num_nodes}-node subgraph via stratified hierarchical sampling")
+        if is_small_mode:
+            print(f"SMALL MODE: Extracting {num_nodes}-node subgraph via {sampling_method}")
+        else:
+            print(f"Extracting {num_nodes}-node subgraph via {sampling_method}")
         print(f"RPKI data: Real-world ROV deployment from rov-collector (6 sources)")
         print(f"Attacks per type: {attacks_per_type}")
+        print(f"Legitimate scenarios: {num_legitimate_scenarios}")
         print("=" * 60)
 
-        # Step 1: Extract connected subgraph via stratified sampling
-        as_graph_info, subgraph_asns, full_graph_ref = extract_caida_subgraph(
-            max_size=num_nodes,
-            seed_asn=seed_asn,
-        )
+        # Step 1: Extract connected subgraph
+        if is_small_mode:
+            as_graph_info, subgraph_asns, full_graph_ref = extract_small_caida_subgraph(
+                max_size=num_nodes,
+                seed_asn=seed_asn,
+            )
+        else:
+            as_graph_info, subgraph_asns, full_graph_ref = extract_caida_subgraph(
+                max_size=num_nodes,
+                seed_asn=seed_asn,
+            )
         total_as_count = len(subgraph_asns)
 
         # Step 2: Get real RPKI data from rov-collector
         fixed_rpki_asns = get_rpki_asns_from_rov_collector(subgraph_asns)
 
-        # Step 3: Build ASGraph for prefix assignment
-        print(f"\n[PREFIX] Generating dynamic prefix assignments...")
-        temp_graph = ASGraph(as_graph_info)
-        prefix_assignments = generate_prefix_assignments(temp_graph, subgraph_asns)
-        del temp_graph
+        # Ensure at least 1 RPKI and 1 non-RPKI AS for small mode
+        if is_small_mode and len(fixed_rpki_asns) == 0:
+            # Force-add a clique AS as RPKI (Tier-1s are typically RPKI)
+            fallback_rpki = next(iter(as_graph_info.input_clique_asns), None)
+            if fallback_rpki:
+                fixed_rpki_asns = frozenset({fallback_rpki})
+                print(f"[RPKI] Forced AS{fallback_rpki} as RPKI (small mode needs >= 1)")
+        if is_small_mode and len(fixed_rpki_asns) >= len(subgraph_asns):
+            # Ensure at least 1 non-RPKI
+            to_remove = next(
+                (asn for asn in subgraph_asns if asn not in as_graph_info.input_clique_asns),
+                None,
+            )
+            if to_remove:
+                fixed_rpki_asns = frozenset(fixed_rpki_asns - {to_remove})
+                print(f"[RPKI] Forced AS{to_remove} as non-RPKI (small mode needs >= 1)")
 
-        # Free full graph now
-        del full_graph_ref
-        full_graph_ref = None
+        # Step 3: Build ASGraph for prefix assignment
+        if is_small_mode:
+            print(f"\n[PREFIX-SMALL] Generating reduced prefix assignments...")
+            temp_graph = ASGraph(as_graph_info)
+            prefix_assignments = generate_small_prefix_assignments(temp_graph, subgraph_asns)
+        else:
+            print(f"\n[PREFIX] Generating dynamic prefix assignments...")
+            temp_graph = ASGraph(as_graph_info)
+            prefix_assignments = generate_prefix_assignments(temp_graph, subgraph_asns)
+        del temp_graph
 
         # Folder name: caida_{node_count}
         folder_name = f"caida_{total_as_count}"
@@ -1272,6 +1703,21 @@ def generate_dataset(
     ground_truth_path.mkdir(exist_ok=True)
 
     print(f"\nDataset folder: {base_path}")
+
+    # Generate topology graph for small mode
+    if is_small_mode and is_caida_subgraph and fixed_rpki_asns is not None:
+        topology_data = generate_topology_graph(
+            as_graph_info=as_graph_info,
+            subgraph_asns=subgraph_asns,
+            rpki_asns=fixed_rpki_asns,
+            full_graph=full_graph_ref,
+            output_dir=base_path,
+        )
+
+    # Free full graph now (after topology graph is generated)
+    if full_graph_ref is not None:
+        del full_graph_ref
+        full_graph_ref = None
 
     # Collect all observations per AS
     all_as_observations: dict[int, list] = {}
@@ -1382,17 +1828,31 @@ def generate_dataset(
                     attacker_candidates = candidate_asns
                 attacker_asn = random.choice(attacker_candidates)
 
-                # Pick a random prefix from the victim's assignments
-                victim_prefix = random.choice(prefix_assignments[victim_asn])
+                # For small topologies, pick 2-3 victim prefixes per round
+                if is_small_mode:
+                    num_victim_prefixes = min(
+                        random.randint(2, 3),
+                        len(prefix_assignments[victim_asn]),
+                    )
+                    victim_prefixes = random.sample(
+                        prefix_assignments[victim_asn], num_victim_prefixes
+                    )
+                else:
+                    victim_prefixes = [random.choice(prefix_assignments[victim_asn])]
 
-                # Build attack announcements
-                anns, roas, _ = _build_attack_announcements(
-                    attack_type=attack_type,
-                    victim_asn=victim_asn,
-                    attacker_asn=attacker_asn,
-                    victim_prefix=victim_prefix,
-                    prefix_assignments=prefix_assignments,
-                )
+                # Build attack announcements for each victim prefix
+                all_anns: list[Announcement] = []
+                all_roas: list[ROA] = []
+                for victim_prefix in victim_prefixes:
+                    anns, roas, _ = _build_attack_announcements(
+                        attack_type=attack_type,
+                        victim_asn=victim_asn,
+                        attacker_asn=attacker_asn,
+                        victim_prefix=victim_prefix,
+                        prefix_assignments=prefix_assignments,
+                    )
+                    all_anns.extend(anns)
+                    all_roas.extend(roas)
 
                 observations, rpki_asns, non_rpki_asns, sampled_rpki, sampled_non_rpki, metadata = run_scenario_and_extract(
                     scenario_cls=scenario_cls,
@@ -1401,8 +1861,8 @@ def generate_dataset(
                     percent_adoption=percent_adoption,
                     as_graph_info=as_graph_info,
                     fixed_rpki_asns=fixed_rpki_asns,
-                    override_announcements=anns,
-                    override_roas=roas,
+                    override_announcements=tuple(all_anns),
+                    override_roas=tuple(all_roas),
                     override_victim_asns=frozenset({victim_asn}),
                     override_attacker_asns=frozenset({attacker_asn}),
                 )
@@ -1493,7 +1953,10 @@ def generate_dataset(
             for asn in sorted(all_as_observations.keys())
         }
         as_classification["topology_source"] = "CAIDA AS Relationships Dataset"
-        as_classification["subgraph_method"] = "Stratified hierarchical sampling (preserves tier ratios)"
+        if is_small_mode:
+            as_classification["subgraph_method"] = "Top-down hierarchical walk (small mode, 2-3 Tier-1 ASes)"
+        else:
+            as_classification["subgraph_method"] = "Stratified hierarchical sampling (preserves tier ratios)"
         as_classification["visibility_stats"] = visibility_stats
     else:
         as_classification["rpki_source"] = (
@@ -1545,6 +2008,7 @@ def generate_dataset(
             total_anns, total_attacks, attack_counts,
             attacks_per_type=attacks_per_type,
             visibility_stats=visibility_stats,
+            topology_data=topology_data,
         )
     elif topology and topology in ZOO_TOPOLOGIES:
         readme_content = _generate_zoo_readme(
@@ -1560,6 +2024,7 @@ def generate_dataset(
             total_anns, total_attacks, attack_counts,
             attacks_per_type=attacks_per_type,
             visibility_stats=visibility_stats,
+            topology_data=topology_data,
         )
 
     with open(base_path / "README.md", 'w') as f:
@@ -1608,6 +2073,9 @@ def generate_dataset(
     print(f"  │   ├── ground_truth.json")
     print(f"  │   └── as_classification.json")
     print(f"  ├── as_classification.json")
+    if is_small_mode and topology_data:
+        print(f"  ├── topology.json          # Topology graph (nodes, edges, DOT)")
+        print(f"  ├── topology.dot           # Graphviz DOT file")
     print(f"  └── README.md")
 
     # Auto-copy to BGP-Sentry project if it exists
@@ -1744,7 +2212,7 @@ def _generate_caida_readme(
     num_nodes, total_as_count, folder_name,
     all_as_observations, all_rpki_asns, all_non_rpki_asns,
     total_anns, total_attacks, attack_counts,
-    attacks_per_type=5, visibility_stats=None,
+    attacks_per_type=5, visibility_stats=None, topology_data=None,
 ):
     """Generate README for a CAIDA subgraph dataset (trace-driven)."""
     attack_pct = (total_attacks / total_anns * 100) if total_anns > 0 else 0
@@ -1763,6 +2231,50 @@ def _generate_caida_readme(
             f"| Origins per AS | {os_.get('min', 0)} | {os_.get('max', 0)} "
             f"| {os_.get('mean', 0):.1f} | {os_.get('stdev', 0):.1f} |\n"
         )
+
+    topo_section = ""
+    if topology_data:
+        nodes = topology_data.get("nodes", [])
+        edges = topology_data.get("edges", [])
+        dot_str = topology_data.get("dot", "")
+
+        # Node table
+        node_rows = ""
+        for n in nodes:
+            rpki_str = "Yes" if n["rpki"] else "No"
+            node_rows += f"| AS{n['asn']} | {n['type']} | {rpki_str} | {n['degree']} |\n"
+
+        # Edge table
+        edge_rows = ""
+        for e in edges:
+            if e["relationship"] == "customer-provider":
+                edge_rows += f"| AS{e['provider']} | AS{e['customer']} | customer-provider |\n"
+            else:
+                edge_rows += f"| AS{e['source']} | AS{e['target']} | peer-peer |\n"
+
+        topo_section = f"""
+## Topology Graph
+
+> This section is generated for small topology mode. Files: `topology.json`, `topology.dot`
+
+### Nodes ({len(nodes)})
+
+| ASN | Type | RPKI | Degree |
+|-----|------|------|--------|
+{node_rows}
+### Edges ({len(edges)})
+
+| Source | Target | Relationship |
+|--------|--------|-------------|
+{edge_rows}
+### DOT Format (Graphviz)
+
+Paste into [graphviz.org](https://dreampuf.github.io/GraphvizOnline/) to visualize:
+
+```dot
+{dot_str}
+```
+"""
 
     return f"""# BGPSentry Dataset - CAIDA Subgraph ({total_as_count} Nodes, Trace-Driven)
 
@@ -1866,13 +2378,15 @@ This mapping is stored in `as_classification.json` under the `rpki_role` field.
 | SUBPREFIX_HIJACK | {attack_counts.get('SUBPREFIX_HIJACK', 0):,} |
 | BOGON_INJECTION | {attack_counts.get('BOGON_INJECTION', 0):,} |
 | ROUTE_FLAPPING | {attack_counts.get('ROUTE_FLAPPING', 0):,} |
-{vis_section}
+{vis_section}{topo_section}
 ## Folder Structure
 
 ```
 {folder_name}/
 ├── README.md
 ├── as_classification.json        # Real RPKI data + blockchain roles + visibility stats
+{"├── topology.json                 # Topology graph (nodes, edges, DOT)" if topology_data else ""}
+{"├── topology.dot                  # Graphviz DOT file for visualization" if topology_data else ""}
 ├── observations/                  # {len(all_as_observations)} individual AS files (ALL nodes, real ASNs)
 │   ├── AS<real_asn>.json
 │   └── ...
@@ -1970,6 +2484,13 @@ if __name__ == "__main__":
         default=None,
         help="Random seed for reproducibility (default: None)"
     )
+    parser.add_argument(
+        "--small",
+        action="store_true",
+        default=False,
+        help="Use small topology mode (top-down walk, 10-25 nodes). "
+             "Reduces prefix counts, legitimate scenarios (10), and attacks per type (2)."
+    )
 
     args = parser.parse_args()
 
@@ -1982,4 +2503,5 @@ if __name__ == "__main__":
         seed_asn=args.seed_asn,
         attacks_per_type=args.attacks_per_type,
         seed=args.seed,
+        small=args.small,
     )
