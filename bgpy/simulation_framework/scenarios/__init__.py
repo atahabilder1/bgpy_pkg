@@ -4,6 +4,7 @@ from .scenario import Scenario  # isort: skip
 from .custom_scenarios import (
     AccidentalRouteLeak,
     BogonInjection,
+    PathPoisoning,
     FirstASNStrippingPrefixHijack,
     ForgedOriginPrefixHijack,
     NonRoutedPrefixHijack,
@@ -15,6 +16,7 @@ from .custom_scenarios import (
     SubprefixHijack,
     SuperprefixPrefixHijack,
     ValidPrefix,
+    ValleyFreeRouteLeak,
     VictimsPrefix,
 )
 
@@ -23,6 +25,7 @@ __all__ = [
     "ScenarioConfig",
     "AccidentalRouteLeak",
     "BogonInjection",
+    "PathPoisoning",
     "PrefixHijack",
     "RouteFlapping",
     "SubprefixHijack",
@@ -34,5 +37,6 @@ __all__ = [
     "ShortestPathPrefixHijack",
     "SuperprefixPrefixHijack",
     "ValidPrefix",
+    "ValleyFreeRouteLeak",
     "VictimsPrefix",
 ]

@@ -13,6 +13,7 @@ from .graphing import GraphFactory, LineData, LineInfo, LinePropertiesGenerator
 from .scenarios import (
     AccidentalRouteLeak,
     BogonInjection,
+    PathPoisoning,
     FirstASNStrippingPrefixHijack,
     ForgedOriginPrefixHijack,
     NonRoutedPrefixHijack,
@@ -26,6 +27,7 @@ from .scenarios import (
     SubprefixHijack,
     SuperprefixPrefixHijack,
     ValidPrefix,
+    ValleyFreeRouteLeak,
     VictimsPrefix,
 )
 from .simulation import Simulation
@@ -48,6 +50,7 @@ __all__ = [
     "GraphCategory",
     "AccidentalRouteLeak",
     "BogonInjection",
+    "PathPoisoning",
     "PrefixHijack",
     "RouteFlapping",
     "SubprefixHijack",
@@ -59,5 +62,6 @@ __all__ = [
     "ShortestPathPrefixHijack",
     "SuperprefixPrefixHijack",
     "ValidPrefix",
+    "ValleyFreeRouteLeak",
     "VictimsPrefix",
 ]
