@@ -1926,46 +1926,36 @@ def generate_withdrawal_observations(
     """
     withdrawal_count = 0
 
-    # Collect all unique (prefix, origin) pairs from legitimate observations
-    legit_announcements: dict[tuple[str, int], list[int]] = defaultdict(list)
+    # Build index in one pass: (prefix, origin) → {latest_ts, observers: {asn → obs}}
+    # This avoids repeated O(N) scans over all observations.
+    index: dict[tuple[str, int], dict] = {}
     for asn, observations in all_as_observations.items():
         for obs in observations:
             if not obs.get("is_attack", False) and not obs.get("is_withdrawal", False):
                 key = (obs["prefix"], obs["origin_asn"])
-                if asn not in legit_announcements[key]:
-                    legit_announcements[key].append(asn)
+                if key not in index:
+                    index[key] = {"latest_ts": 0, "observers": {}}
+                ts = obs.get("timestamp", 0)
+                if ts > index[key]["latest_ts"]:
+                    index[key]["latest_ts"] = ts
+                if asn not in index[key]["observers"]:
+                    index[key]["observers"][asn] = obs
 
     # Select which (prefix, origin) pairs to withdraw
-    all_keys = list(legit_announcements.keys())
+    all_keys = list(index.keys())
     n_withdraw = max(1, int(len(all_keys) * withdrawal_rate))
     if n_withdraw > len(all_keys):
         n_withdraw = len(all_keys)
     withdraw_keys = random.sample(all_keys, n_withdraw)
 
     for prefix, origin_asn in withdraw_keys:
-        # Get all ASes that had this announcement
-        observer_asns = legit_announcements[(prefix, origin_asn)]
-
-        # Withdrawal timestamp: after the latest announcement of this prefix
-        latest_ts = 0
-        for asn in observer_asns:
-            for obs in all_as_observations.get(asn, []):
-                if obs["prefix"] == prefix and obs["origin_asn"] == origin_asn:
-                    latest_ts = max(latest_ts, obs["timestamp"])
+        entry = index[(prefix, origin_asn)]
+        latest_ts = entry["latest_ts"]
 
         withdraw_ts = timeline.get_withdrawal_timestamp(latest_ts) if latest_ts > 0 else timeline.next_timestamp()
 
         # Generate withdrawal observation for each observer
-        for asn in observer_asns:
-            # Find the original observation to base the withdrawal on
-            original = None
-            for obs in all_as_observations.get(asn, []):
-                if obs["prefix"] == prefix and obs["origin_asn"] == origin_asn and not obs.get("is_withdrawal", False):
-                    original = obs
-                    break
-
-            if original is None:
-                continue
+        for asn, original in entry["observers"].items():
 
             # Create withdrawal observation
             withdraw_obs = {
