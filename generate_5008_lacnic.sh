@@ -1,18 +1,18 @@
 #!/bin/bash
 # Generate dataset for 5008_lacnic_5plus_mh (LACNIC, 5008 ASes)
-# Duration: 133h | Target rate: 0.064 ev/sec/node | Attacks: 5 per type
+# Duration: 12h | Target rate: 0.37 ev/sec/node | With attacks (5 per type)
 set -e
 cd "$(dirname "$0")"
 source venv/bin/activate
 
-echo "=== Generating 5008_lacnic_5plus_mh ==="
+echo "=== Generating 5008_lacnic_5plus_mh (WITH attacks) ==="
 echo "Started: $(date)"
 
 python3 step1_generate_dataset.py \
     --from-topology dataset/5008_lacnic_5plus_mh/ \
     --output dataset \
-    --timeline-duration 478800 \
-    --target-rate 0.064 \
+    --timeline-duration 43200 \
+    --target-rate 0.37 \
     --attacks-per-type 5 \
     --seed 42
 
