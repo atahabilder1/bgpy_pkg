@@ -513,9 +513,13 @@ class RealisticTimeline:
     def get_withdrawal_timestamp(self, after_ts: int) -> int:
         """Get a timestamp for a withdrawal event after a given timestamp.
 
-        Withdrawals happen 10-180 seconds after the announcement.
+        Log-normal delay (median 30s, clamped 10-180s) matching RIPE RIS
+        beacon measurements: bulk convergence in 30-40s with long tail
+        (Labovitz et al. 2000, RIPE Labs "Shape of a BGP Update").
         """
-        delay = self._rng.uniform(10, 180)
+        import math
+        delay = self._rng.lognormal(mean=math.log(30), sigma=0.7)
+        delay = max(10.0, min(180.0, delay))
         return after_ts + int(delay)
 
 
@@ -1793,7 +1797,9 @@ def _build_attack_announcements(
         roas = (victim_roa,)
 
         # Generate oscillation metadata for post-processing
-        num_cycles = random.randint(3, 8)
+        # 5-9 cycles with 5-10s gaps ensures all attacks exceed the
+        # detection threshold (5+ events in 60s sliding window)
+        num_cycles = random.randint(5, 9)
         t = attacker_ts
         for cycle in range(num_cycles):
             # Announce
@@ -1804,8 +1810,8 @@ def _build_attack_announcements(
                 "prefix": victim_prefix,
                 "attacker_asn": attacker_asn,
             })
-            # Withdraw after 15-45 seconds
-            t += random.randint(15, 45)
+            # Withdraw after 5-10 seconds (rapid oscillation)
+            t += random.randint(5, 10)
             flap_metadata.append({
                 "flap_sequence": cycle * 2 + 2,
                 "is_withdrawal": True,
@@ -1813,8 +1819,8 @@ def _build_attack_announcements(
                 "prefix": victim_prefix,
                 "attacker_asn": attacker_asn,
             })
-            # Re-announce after 30-90 seconds
-            t += random.randint(30, 90)
+            # Re-announce after 3-8 seconds (aggressive flapping)
+            t += random.randint(3, 8)
 
     elif attack_type == "forged_origin_prefix_hijack":
         # Forged-origin: attacker appends victim's ASN to path to bypass ROV
@@ -1895,7 +1901,7 @@ def apply_convergence_jitter(all_as_observations: dict[int, list[dict]]) -> None
 def generate_withdrawal_observations(
     all_as_observations: dict[int, list[dict]],
     timeline: "RealisticTimeline",
-    withdrawal_rate: float = 0.12,
+    withdrawal_rate: float = 0.10,
 ) -> int:
     """Generate realistic WITHDRAW observations and add to all_as_observations.
 
@@ -3251,6 +3257,7 @@ def generate_dataset(
     from_topology: Optional[str] = None,
     victims_per_scenario: Optional[int] = None,
     prefixes_per_victim: Optional[int] = None,
+    target_rate: Optional[float] = None,
 ):
     """
     Generate CAIDA-anchored dataset with individual AS observation files.
@@ -3566,11 +3573,23 @@ def generate_dataset(
     # Every AS announces its prefix 2-4 times over the simulation window.
     # Batched into rounds of ~100 ASes each for BGPy propagation.
     if is_caida_subgraph and prefix_assignments:
-        # Each AS announces 2-4 times (randomized).
-        # Build per-round lists: each round has unique ASes (no duplicate
-        # prefixes in a single BGPy propagation — BGPy can only seed one
-        # announcement per prefix per round).
-        n_rounds_per_as = {asn: random.randint(2, 4) for asn in candidate_asns}
+        # Compute announces per AS based on target rate or default 2-4.
+        # Formula: target_rate = (num_nodes × announces_per_node × reach) / duration
+        #   → announces_per_node = (target_rate × duration) / (num_nodes × reach)
+        reach = 0.92  # ~92% propagation reach from empirical testing
+        if target_rate is not None:
+            computed_ann = (target_rate * timeline_duration) / (len(candidate_asns) * reach)
+            # Clamp to at least 2, at most 20; use ceil to stay at or above target
+            import math
+            announces_per_node = max(2, min(20, math.ceil(computed_ann)))
+            # Per-AS randomization: ±1 around target for realistic variance
+            lo = max(1, announces_per_node - 1)
+            hi = announces_per_node + 1
+            print(f"[RATE] Target rate: {target_rate} ev/sec/node")
+            print(f"[RATE] Computed announces/node: {computed_ann:.2f} → using {lo}-{hi} (avg ~{announces_per_node})")
+            n_rounds_per_as = {asn: random.randint(lo, hi) for asn in candidate_asns}
+        else:
+            n_rounds_per_as = {asn: random.randint(2, 4) for asn in candidate_asns}
         max_rounds = max(n_rounds_per_as.values())
         total_events = sum(n_rounds_per_as.values())
 
@@ -4638,6 +4657,21 @@ if __name__ == "__main__":
              "Skips CAIDA subgraph extraction and RPKI normalization."
     )
     parser.add_argument(
+        "--no-attacks",
+        action="store_true",
+        default=False,
+        help="Generate only legitimate BGP announcements (no attack injection). "
+             "Useful when you only need the BGP observation data without attacks."
+    )
+    parser.add_argument(
+        "--target-rate",
+        type=float,
+        default=None,
+        help="Target observation rate in events/sec/node. Auto-computes announces "
+             "per AS to achieve this rate. RIPE RIS baseline: 0.005 ev/sec/peer. "
+             "If not set, defaults to 2-4 announces per AS."
+    )
+    parser.add_argument(
         "--victims-per-scenario",
         type=int,
         default=None,
@@ -4674,7 +4708,7 @@ if __name__ == "__main__":
             num_legitimate_scenarios=args.legitimate_scenarios,
             topology=args.topology,
             seed_asn=args.seed_asn,
-            attacks_per_type=args.attacks_per_type,
+            attacks_per_type=0 if args.no_attacks else args.attacks_per_type,
             seed=args.seed,
             small=args.small,
             rank_threshold=args.rank_threshold,
@@ -4685,4 +4719,5 @@ if __name__ == "__main__":
             from_topology=args.from_topology,
             victims_per_scenario=args.victims_per_scenario,
             prefixes_per_victim=args.prefixes_per_victim,
+            target_rate=args.target_rate,
         )

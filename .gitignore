@@ -153,6 +153,8 @@ tags
 # PyCharm
 .idea/
 
-# Datasets and results
-dataset/
+# Dataset generated outputs (keep input topology/classification files)
+dataset/*/observations/
+dataset/*/ground_truth/
+dataset/*/roa_database.json
 results/
